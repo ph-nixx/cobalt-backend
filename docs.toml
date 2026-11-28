@@ -29,18 +29,6 @@ path = "docs/leads/emails.md"
 title = "PayPal invoice drafts"
 path = "docs/leads/invoices.md"
 
-[conversions]
-title = "Google Ad conversion tracking"
-path = "docs/conversions/index.md"
-
-[conversions.webhook]
-title = "Webhook verification"
-path = "docs/conversions/webhook.md"
-
-[conversions.linking]
-title = "Linking conversions"
-path = "docs/conversions/linking.md"
-
 [lessons]
 title = "Lessons and next steps"
 path = "docs/lessons.md"
