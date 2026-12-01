@@ -1,34 +1,23 @@
-FROM python:3.14-slim AS builder
+FROM golang:1.27 AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+WORKDIR /src
 
-WORKDIR /app
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
-
-COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-install-project --no-dev
-
-COPY src ./src
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev
+COPY cmd ./cmd
+COPY views ./views
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/web ./cmd/web
 
 
-FROM python:3.14-slim
+# static: CA certificates and tzdata, no shell, runs as nonroot
+FROM gcr.io/distroless/static-debian12:nonroot
 
-WORKDIR /app
-
-COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/src /app/src
-
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/src" \
-    PYTHONUNBUFFERED=1
-
-WORKDIR /app/src
+COPY --from=builder /out/web /web
 
 EXPOSE 8080
 
-CMD ["python", "main.py"]
+ENTRYPOINT ["/web"]

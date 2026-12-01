@@ -1,11 +1,3 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
 # environments
 .venv
 .env**
@@ -17,8 +9,9 @@ specs**
 
 legacy**
 
-logs**
-
 scripts**
 
-legacy-src/
+# Go build and test output
+/web
+*.test
+*.out
