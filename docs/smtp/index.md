@@ -1,13 +1,21 @@
+This chapter describes the SMTP client in the first version of the backend,
+which was written in Python. The Go rewrite removed it. The Go server opens a
+new Gmail connection for each email and closes it once the email is sent, so
+there is no queue, no background thread and no keep alive left to go wrong. I
+decided the long lived connection wasn't worth that machinery at about 120
+users a month, even though it means every booking pays for the handshake
+again. I haven't measured what that costs the Go server's response time yet.
+
 Every booking request on Cobalt Transportation's website emails the owner before
 the form responds, and sending that email used to take the form about 3 seconds to process.
-The form now processes in under 1 second.
+With this client, the form processed in under 1 second.
 
-Instead of connecting to Gmail for every form submission, the backend now keeps
-one connection open in the background and reuses it. When an email fails, the
-form reports the error to the customer instead of hanging, and an alert email is
-sent out.
+Instead of connecting to Gmail for every form submission, the Python backend
+kept one connection open in the background and reused it. When an email failed,
+the form reported the error to the customer instead of hanging, and an alert
+email was sent out.
 
-The backend is built with Python and [Starlette](https://starlette.dev/). A work
+The backend was built with Python and [Starlette](https://starlette.dev/). A work
 queue passes emails from the async request handlers to two background threads
 that share one long lived Gmail SMTP connection. One thread sends emails, and
 the other keeps the connection alive.

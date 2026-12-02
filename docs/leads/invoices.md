@@ -4,12 +4,14 @@ straight to the draft's edit page, so billing a new customer starts with
 setting a price instead of entering data.
 
 Every draft also carries the booking's ID. When the customer pays, PayPal
-sends that ID back, and the backend uses it to trace the payment to the
-original form submission and the ad click that brought the customer in.
+sends that ID back, and the backend records the payment in BigQuery next to
+the original form submission and the ad click that brought the customer in.
 
-The drafts are built with httpx against PayPal's Invoicing REST API, using one OAuth
-client credentials token shared by all requests, and `phonenumbers` to put
-phone numbers in the format PayPal expects.
+The drafts are built with Go's `net/http` against PayPal's Invoicing REST API,
+using one OAuth client credentials token shared by all requests, and
+[phonenumbers](https://github.com/nyaruka/phonenumbers) to put phone numbers in
+the format PayPal expects. The first version used httpx and Python's
+`phonenumbers`.
 
 ## Problems
 
@@ -23,9 +25,13 @@ its booking stays in the owner's account until someone deletes it.
 
 The draft has to carry something that ties it back to the booking. When the
 invoice is paid, PayPal's webhook reports only what's on the invoice, which is its amount, its recipient, and its fields. The ad click IDs that make the payment
-worth recording are in the backend's database, in the row saved for the
-original form submission. Unless the invoice names that row, a paid invoice
-can't be matched to the click that brought the customer in.
+worth recording are in BigQuery, in the row saved for the original form
+submission. Unless the invoice names that row, a paid invoice can't be matched
+to the click that brought the customer in.
+
+"Paid" isn't one thing either. PayPal sends the same event when a customer pays
+through PayPal, when the owner records a cash or check payment by hand, and
+when only part of the invoice has been paid.
 
 ## Decisions
 
@@ -33,58 +39,94 @@ All requests share one PayPal token, and only one request at a time may
 refresh it. The token is valid for many requests, so fetching one per booking
 would double every booking's round trips to PayPal for nothing. Sharing it
 creates the opposite risk. When it expires, every booking in flight notices
-at once and each fetches its own. An `asyncio.Lock` around the check and refresh makes the first one through refresh it, and the rest find a fresh
-token when they get the lock. The token is treated as expired 10 seconds
-early, so it can't run out between the check and the call that uses it.
+at once and each fetches its own. A mutex around the check and refresh makes
+the first one through refresh it, and the rest find a fresh token when they get
+the lock. The token is treated as expired 10 seconds early, so it can't run out
+between the check and the call that uses it.
 
 The draft carries the booking's ID in the invoice's `detail.reference` field.
-A booking, its invoice, and its eventual payment interact as follows. When a
-form arrives, the server gives the submission a UUID that the client can't
-set. That UUID becomes the primary key of the submission's row in
-`quote_requests`, next to the ad click IDs (`gclid`, `gbraid`, `wbraid`) and
-the time of the first click, and it's written into the draft as its
-reference. When the invoice is paid, the webhook brings the reference back,
-the backend looks up `quote_requests` by that ID, and it writes a row to
-`conversions` whose `quote_id` is the same UUID. The paid invoice, the
-conversion row, and the original form submission all share one key.
+When a form arrives, the server gives the submission a UUID that the client
+can't set. That UUID is the `submission_id` of the submission's row in the
+BigQuery `submissions` table, next to the ad click IDs and the route, and it's
+written into the draft as its reference. When the invoice is paid, the webhook
+brings the reference back, and the backend writes a row to `conversions` with
+the same `submission_id`. The two tables have no foreign key. They're joined on
+`submission_id` when they're read, so the server only stores what happened, and
+the views that read the tables decide what it means.
 
 Matching a payment to its booking by the customer's email would avoid
 putting anything on the invoice, but a customer can pay from a PayPal account
 under a different address, and one customer can make several bookings. A
-UUID the backend assigns names exactly one submission. The webhook reads the
-reference as a `UUID`, not a string, because Python never considers a string
-equal to a `UUID`, and a mismatch there doesn't fail loudly. The lookup just
-finds nothing.
+UUID the backend assigns names exactly one submission. The first version had to
+read the reference as a `UUID` rather than a string, because Python never
+considers a string equal to a `UUID`, and the mismatch didn't fail loudly. The
+lookup just found nothing. The Go server parses the reference with `uuid.Parse`
+and stores it in its standard form, so a reference that isn't a UUID counts as
+no reference at all.
 
-PayPal failures are logged and swallowed, never raised to the booking
-handler, because the draft is a convenience and the lead email isn't (see
-[Lead automation](/docs/leads/index.md)). For the same reason the details are
-best effort. A phone number PayPal can't accept is left off the draft rather
-than failing it, and a slow PayPal is cut off after 5 seconds rather than
-holding up the lead.
+The webhook records every paid invoice, whether or not it can be linked to a
+booking or a click. The first version dropped a payment with no reference, no
+matching booking, or no click ID. The Go server records it anyway, with a null
+`submission_id` when there's no reference, and leaves the question of what
+counts as an ad conversion to the views. A dropped payment can't be counted
+later, but a recorded one can always be filtered out. For the same reason the
+server stores the billing email and phone as they are, and any hashing that
+Google Ads needs happens in a view.
+
+For each payment, the webhook looks up the booking's pickup and drop off and
+asks the Google Routes API for the driving miles and minutes. It routes by the
+Google place ID when the form sent one, because that pins the exact arrival
+point, and falls back to the address text when there's no place ID or Routes
+rejects it. A failed lookup leaves miles and minutes empty rather than failing
+the payment.
+
+PayPal can deliver the same event more than once, so the row is written with a
+`MERGE` on the event's ID, which inserts it only when no row has that ID yet. A
+repeated delivery answers 200 and changes nothing. `PAID` and `MARKED_AS_PAID`
+both count as paid, because a cash payment the owner records is as real as one
+made through PayPal. Any other status, such as a partial payment, is answered
+with 200 and not recorded, so PayPal stops retrying it, and the event for the
+final payment records the conversion.
+
+When the webhook can't fetch PayPal's signing certificate, it answers 500 so
+PayPal tries again later. The first version answered 200 and lost the event.
+Certificates are cached by URL until they expire, so a rotated certificate is
+fetched when PayPal starts using it.
+
+PayPal failures while creating a draft are logged and swallowed, never returned
+to the booking handler, because the draft is a convenience and the lead email
+isn't (see [Lead automation](/docs/leads/index.md)). For the same reason the
+details are best effort. A phone number PayPal can't accept is left off the
+draft rather than failing it, and a slow PayPal is cut off after 5 seconds
+rather than holding up the lead.
 
 ## Trade offs
 
-Drafts can be orphaned. The draft is created while the lead email is still
-being put together, before the email model is validated and before the email
-is sent, so a failure at either step leaves the draft behind. A customer who
-resubmits creates another. This one isn't a deliberate trade off, and cleaning
-up currently takes a script that deletes drafts one at a time (see
+Drafts can be orphaned. The draft is created before the lead email is sent, so
+a failed send leaves the draft behind. A customer who resubmits creates
+another. This one isn't a deliberate trade off, and cleaning up currently
+takes deleting drafts one at a time (see
 [Lessons and next steps](/docs/lessons.md)).
 
 The reference can point at a row that doesn't exist. The submission's row is
-saved after the form responds, so that a slow database can't hold up a lead.
+saved after the form responds, so that a slow BigQuery can't hold up a lead.
 The cost is that if the write fails, the draft has already gone out with the
-submission's ID on it. When that invoice is paid, the lookup finds nothing and
-no conversion is recorded. The only trace is the alert sent when the write
-failed. Losing ad tracking data is the cheaper failure, which is why the
-database write, unlike the email, happens after the response.
+submission's ID on it. When that invoice is paid, the conversion is still
+recorded, but it joins to nothing and has no miles or minutes. The only trace
+is the error logged when the write failed. Losing ad tracking data is the
+cheaper failure, which is why the write, unlike the email, happens after the
+response.
 
 The lock is held during the refresh call itself, so when the token expires,
 every booking in flight waits on that one call for up to 5 seconds. That
 happens about once per token lifetime, and it's the price of exactly one
-refresh. The token and lock are module level globals, which keeps the code
-small but means tests must reset both before each run.
+refresh. The token lives on the app rather than in package globals, so each
+test builds its own and nothing has to be reset between them.
+
+Storing the billing email and phone unhashed means contact details sit in the
+dataset, so who can read it matters. The server stores raw facts only, and a
+hash is a derived value like profit, so it belongs in the views with the other
+derived values.
 
 The edit link is built from PayPal's web address for the invoice editor,
 `https://www.paypal.com/invoice/s/{id}/edit`. The API's own links point at
@@ -94,14 +136,16 @@ itself is unaffected.
 
 ## Token handling
 
-The token state is kept in module globals in `src/bookings/submission.py`.
+The token is cached in a `paypalTokenCache` on the app, in
+`cmd/web/bookings.go`.
 
 | Name | Value | Purpose |
 |---|---|---|
-| `PAYPAL_TOKEN` | `PaypalToken` | The shared token, with `access_token`, `expires_in`, and `expires_at` |
-| `TOKEN_LOCK` | `asyncio.Lock` | Held across the expiry check and the refresh |
-| `TOKEN_REFRESH_SKEW` | 10 seconds | Subtracted from the token's lifetime when `expires_at` is set |
-| `DRAFT_TIMEOUT` | 5.0 seconds | The timeout on both the token call and the draft call |
+| `paypalTokenCache.mu` | `sync.Mutex` | Held across the expiry check and the refresh |
+| `paypalTokenCache.accessToken` | `string` | The shared token |
+| `paypalTokenCache.expiresAt` | `time.Time` | When the token is treated as expired |
+| `tokenRefreshSkew` | 10 seconds | Subtracted from the token's lifetime when `expiresAt` is set |
+| `draftTimeout` | 5 seconds | The timeout on both the token call and the draft call |
 
 A refresh is a `POST` to `PAYPAL_OAUTH_URL` with the header
 `Authorization: Basic <PAYPAL_CREDS>` and the form body
@@ -109,18 +153,19 @@ A refresh is a `POST` to `PAYPAL_OAUTH_URL` with the header
 
 ## The draft request
 
-`create_invoice_draft` sends a `POST` to `PAYPAL_INVOICE_DRAFT_URL` with the
+`createInvoiceDraft` sends a `POST` to `PAYPAL_INVOICE_DRAFT_URL` with the
 shared bearer token. The default URL is
-`https://api-m.paypal.com/v2/invoicing/invoices`.
+`https://api-m.paypal.com/v2/invoicing/invoices`. The body sets these fields.
 
-| Field | Value |
-|---|---|
-| `detail.currency_code` | `USD` |
-| `detail.invoice_date` | Today's date in ISO format |
-| `detail.reference` | `str(submission.id)` |
-| `primary_recipients[0].billing_info.email_address` | The submission's email |
-| `primary_recipients[0].billing_info.phones` | One entry with `country_code`, `national_number`, and `phone_type` set to `MOBILE`, or an empty list when `phonenumbers` can't parse the number |
-| `items[0]` | `name` of `BOOKING DRAFT`, `quantity` of `1`, and `unit_amount` of `0.00` USD |
+- `detail.currency_code` is `USD`.
+- `detail.invoice_date` is today's date.
+- `detail.reference` is the booking's ID.
+- `primary_recipients[0].billing_info.email_address` is the submission's email.
+- `primary_recipients[0].billing_info.phones` holds one entry with
+  `country_code`, `national_number`, and `phone_type` set to `MOBILE`, or is
+  empty when the number can't be parsed.
+- `items[0]` has the `name` `BOOKING DRAFT`, a `quantity` of `1`, and a
+  `unit_amount` of `0.00` USD.
 
 ## The edit link
 
@@ -128,49 +173,84 @@ The draft's ID comes from `id` in the response body. Without one, it comes
 from the last path segment of `href` in the body or of the `Location`
 header. The link is `https://www.paypal.com/invoice/s/{id}/edit`.
 
-`create_invoice_draft` returns `None` when it finds no ID or when either call
-fails. Each failure is logged at `ERROR` with `error_type`, and draft
-failures also carry `submission_id`.
+`createInvoiceDraft` returns an empty string when it finds no ID or when either
+call fails. Each failure is logged at `ERROR`, and draft failures also carry
+`submission_id`.
 
 ## The payment webhook
 
-`POST /api/hooks/paypal` is handled by `record_payed_invoice` in
-`src/webhooks/paypal.py`. It accepts only `INVOICING.INVOICE.PAID` events
-whose signature verifies against PayPal's certificate.
+`POST /api/hooks/paypal` is handled by `handlePaypalWebhook` in
+`cmd/web/paypal_webhook.go`. The body can be up to 1 MB.
 
-| Step | Result |
-|---|---|
-| Headers, signature or event body are invalid | 400 |
-| The certificate can't be fetched | 200 and an `ERROR` log |
-| `detail.reference` is missing | 200 |
-| No `quote_requests` row has that ID | 200 |
-| The row has no `gclid`, `gbraid`, or `wbraid` | 200 |
-| Otherwise | A row is inserted into `conversions`, then 200 |
+The request must carry the headers `paypal-transmission-id`,
+`paypal-transmission-time`, `paypal-cert-url` and `paypal-transmission-sig`.
+The certificate URL must use `https` and one of the hosts `api.paypal.com`,
+`api-m.paypal.com`, `api.sandbox.paypal.com` or `api-m.sandbox.paypal.com`. The
+signature is RSA with SHA256 over
+`<transmission id>|<transmission time>|<PAYPAL_WEBHOOK_ID>|<CRC32 of the body>`.
 
-The insert uses `ON CONFLICT (txn) DO NOTHING`, so a repeated event records
-one conversion.
+The event must have the `event_type` `INVOICING.INVOICE.PAID` and the
+`resource_type` `invoices`, and the invoice is wrapped in `resource.invoice`.
+It needs an ID, a status, an invoice number, a currency, and an amount that
+parses as a decimal.
 
-## Shared keys
+| Condition | Status | Result |
+|---|---|---|
+| A header is missing or the certificate URL isn't trusted | 400 | Nothing recorded |
+| The certificate can't be fetched | 500 | Nothing recorded, and PayPal retries |
+| The signature doesn't verify | 400 | Nothing recorded |
+| The body isn't a valid paid invoice event | 400 | Nothing recorded |
+| The invoice status isn't `PAID` or `MARKED_AS_PAID` | 200 | Nothing recorded |
+| Writing the row fails | 500 | PayPal retries |
+| Otherwise | 200 | One row merged into `conversions` per event ID |
+
+## Tables
+
+The tables are defined in `bigquery/tables.sql`. These columns link them.
 
 | Table | Column | Holds |
 |---|---|---|
-| `quote_requests` | `id` | The submission's UUID, as the primary key |
-| `conversions` | `quote_id` | The same UUID |
-| `conversions` | `txn` | The PayPal event's ID |
+| `submissions` | `submission_id` | The booking's UUID, which is also the invoice's reference |
+| `conversions` | `submission_id` | The same UUID, or null when the invoice has no reference |
+| `conversions` | `event_id` | The PayPal event's ID, unique in the table |
 
-The other `conversions` columns are `gclid`, `gbraid`, `wbraid`,
-`email_sha256`, `phone_sha256`, `conversion_value`, `currency`, and
-`conversion_time`. `email_sha256` hashes the invoice recipient's email when
-the event includes one, and the submission's email otherwise.
+The webhook fills the other `conversions` columns from the event and the route.
+
+| Column | Type | Holds |
+|---|---|---|
+| `price` | `NUMERIC` | The invoice's total amount |
+| `currency` | `STRING` | The invoice's currency code |
+| `phone` | `STRING` | The first valid billing phone, in E.164, or null |
+| `email` | `STRING` | The first billing email, or null |
+| `converted_at` | `TIMESTAMP` | The event's `create_time` |
+| `miles` | `FLOAT64` | The driving distance of the booking's route, or null |
+| `minutes` | `FLOAT64` | The driving time of the booking's route, or null |
 
 ## Tests
 
 The tests are in
-[`submission_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/bookings/submission_test.py).
-The unit test fakes PayPal with `pytest-httpx`. The end to end test creates
-a real draft in the PayPal sandbox and reads it back.
+[`bookings_test.go`](https://github.com/ph-nixx/cobalt-backend/blob/main/cmd/web/bookings_test.go),
+[`paypal_webhook_test.go`](https://github.com/ph-nixx/cobalt-backend/blob/main/cmd/web/paypal_webhook_test.go),
+[`maps_test.go`](https://github.com/ph-nixx/cobalt-backend/blob/main/cmd/web/maps_test.go),
+[`app_integration_test.go`](https://github.com/ph-nixx/cobalt-backend/blob/main/cmd/web/app_integration_test.go)
+and
+[`paypal_sandbox_test.go`](https://github.com/ph-nixx/cobalt-backend/blob/main/cmd/web/paypal_sandbox_test.go).
 
-| Test | What it checks |
-|---|---|
-| `test_paypal_token_is_only_refreshed_once` | An expired token is set and three draft requests start at once. The fake token endpoint yields to the event loop before replying, so the other requests reach the lock mid refresh. The token endpoint is called once and all three drafts succeed. |
-| `test_submission_draft_is_created_then_email_is_sent` | The created invoice is fetched from PayPal and its `detail.reference` equals the booking's ID. This check found a real bug. The reference was typed as `str`, and in Python a string never equals a `UUID`, even when the value is the same. The draft is deleted in a `finally` block, so a failed assertion doesn't leave one behind. |
+The sandbox test found a bug that every other test missed. The webhook's test
+payloads were carried over from the first version, and they were wrong in three
+places. PayPal sends `resource_type` as `invoices`, wraps the invoice in
+`resource.invoice`, and marks a recorded payment `MARKED_AS_PAID`. The server
+was written against the payloads, so it passed its own tests and rejected every
+real webhook. The event the sandbox sent is now a test fixture of its own.
+
+| Test | Tier | What it checks |
+|---|---|---|
+| `TestPaypalTokenIsOnlyRefreshedOnce` | Unit | An expired token and three draft requests at once. The fake token endpoint is slow, so the other requests reach the lock during the refresh. The token endpoint is called once and all three drafts succeed. |
+| `TestValidPayloadIsAccepted` | Unit | A payload signed with a test certificate verifies, and the certificate is fetched once. |
+| `TestMissingHeadersReturn4xx` and `TestMalformedJSONSchemaReturns4xx` | Unit | A missing header and an amount that isn't a number are both rejected with 400. |
+| `TestRealSandboxEventBuildsConversion` | Unit | The event PayPal's sandbox really sent validates and maps to the right event ID, submission ID, price, billing contact and time. |
+| `TestPartiallyPaidInvoiceIsAcknowledgedNotRecorded` | Unit | A partial payment is answered with 200 and nothing is recorded. |
+| `TestConversionRoutesByPlaceID` and `TestConversionFallsBackToAddressWhenPlaceIDFails` | Unit | The route is requested by place ID, and when Routes rejects a place ID, it's requested again by address and still gets miles and minutes. |
+| `TestConversionHasBillingContact` | Unit | The conversion takes the first billing email and phone from the invoice, and stores null when the invoice has none. |
+| `TestPaidInvoiceWebhookWritesConversion` | `e2e`, real BigQuery and Routes API | A signed webhook writes one `conversions` row with the right values, falls back to the address when the place ID is invalid, and a second delivery of the same event adds no row. |
+| `TestPaypalSandboxPaidInvoiceWritesConversion` | `e2e`, real PayPal sandbox, BigQuery and Routes API | A booking creates a real sandbox draft, the test pays it, and PayPal pushes a signed webhook through a temporary Cloudflare tunnel. The `conversions` row has the price, billing contact, payment time, and the route's miles and minutes. It runs only with `COBALT_PAYPAL_E2E=1`. |
