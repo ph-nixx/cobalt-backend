@@ -1,7 +1,7 @@
 This chapter describes the SMTP client in the first version of the backend,
-which was written in Python. The Go rewrite removed it. The Go server opens a
-new Gmail connection for each email and closes it once the email is sent, so
-there is no queue, no background thread and no keep alive left to go wrong. I
+which was written in Python. When I rewrote the backend in Go, I dropped this
+client entirely. The Go server opens a new Gmail connection for each email and
+closes it once the email is sent, so there is no queue, no background thread and no keep alive left to go wrong. I
 decided the long lived connection wasn't worth that machinery at about 120
 users a month, even though it means every booking pays for the handshake
 again. I haven't measured what that costs the Go server's response time yet.
@@ -152,5 +152,5 @@ then the httpx client, and closes them in the reverse order.
 
 ## Tests
 
-The tests are in [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py). [Testing concurrent code](/docs/smtp/testing.md)
+The tests are in [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py). [Testing concurrent code](/docs/smtp/testing.md)
 lists each one and describes the fakes they run against.

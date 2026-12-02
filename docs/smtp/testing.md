@@ -72,7 +72,7 @@ a new dependency for one test.
 ## Trade offs
 
 The tests reach into the private attributes `_lock`, `_smtp`, and
-`_worker_thread`. Renaming an internal breaks tests even when behaviour hasn't
+`_worker_thread`. Renaming an internal breaks tests even when behavior hasn't
 changed. That's cheaper than adding a test only API to production code just
 so tests can look inside.
 
@@ -95,7 +95,7 @@ run.
 
 ## Test doubles
 
-| Name | File | Stands in for | Behaviour |
+| Name | File | Stands in for | Behavior |
 |---|---|---|---|
 | `FakeSMTP(raise_on=None)` | `gmail_test.py` | `smtplib.SMTP` | Appends each method name to `calls`. A method named in `raise_on` raises its exception the first time it's called and succeeds after that. `noop()` returns `(250, b"OK")` and `send_message()` returns `{}`. |
 | `FakeSMTPFactory(instances)` | `gmail_test.py` | `default_factory` | Returns the next `FakeSMTP` from `instances` on each call and counts the calls in `call_count` |
@@ -113,11 +113,9 @@ returns that result.
 
 ## Private attributes
 
-| Attribute | Read by |
-|---|---|
-| `gmail._lock` | `_wait_until` and the reconnect test |
-| `gmail._smtp` | The reconnect test |
-| `gmail._worker_thread` | `test_nonlisted_exception_does_not_panic` |
+`_wait_until` and the reconnect test read `gmail._lock`. The reconnect test
+also reads `gmail._smtp`, and `test_nonlisted_exception_does_not_panic` reads
+`gmail._worker_thread`.
 
 ## Test selection
 
@@ -139,7 +137,7 @@ The two disabled tests are listed under [Test selection](#test-selection).
 
 | Test | File | What it checks |
 |---|---|---|
-| `test_bad_request_does_not_effect_preceding` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py) | Two emails are queued and the first send fails with a `ValueError`. The first caller gets `EmailNotSent` with that `ValueError` as its cause, carried across the thread boundary by the future, and the second email still goes out. |
-| `test_nonlisted_exception_does_not_panic` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py) | A `RuntimeError` is raised in the middle of a send. The send thread is still alive afterward and sends another email. |
-| `test_reconnect_is_reused_amongst_threads_not_replaced_redundantly` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py) | The keep alive thread runs every 10 ms. The send thread finds the connection stale in one phase and the keep alive thread finds it stale in the other. Each phase passes only if the factory built exactly two connections, once to open and once to reconnect. |
-| `test_mock_email_render_produces_expected_message` | [`email_models_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/email_models_test.py) | `_render` is called with an in memory template and no threads. The message has the expected headers and content type, and the body is exactly the rendered template. |
+| `test_bad_request_does_not_effect_preceding` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py) | Two emails are queued and the first send fails with a `ValueError`. The first caller gets `EmailNotSent` with that `ValueError` as its cause, carried across the thread boundary by the future, and the second email still goes out. |
+| `test_nonlisted_exception_does_not_panic` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py) | A `RuntimeError` is raised in the middle of a send. The send thread is still alive afterward and sends another email. |
+| `test_reconnect_is_reused_amongst_threads_not_replaced_redundantly` | [`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py) | The keep alive thread runs every 10 ms. The send thread finds the connection stale in one phase and the keep alive thread finds it stale in the other. Each phase passes only if the factory built exactly two connections, once to open and once to reconnect. |
+| `test_mock_email_render_produces_expected_message` | [`email_models_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/email_models_test.py) | `_render` is called with an in memory template and no threads. The message has the expected headers and content type, and the body is exactly the rendered template. |

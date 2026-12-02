@@ -133,14 +133,18 @@ Each call to `Gmail.send` puts one `Work` tuple on the queue.
 ## Tests
 
 The tests are in
-[`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py).
+[`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py).
 They start the real send and keep alive threads and replace only the SMTP
 connection, so the lock, the queue, and the futures all behave as they do in
 production.
 
-| Test | What it checks |
-|---|---|
-| `test_bad_request_does_not_effect_preceding` | One send fails with a `ValueError`. The caller receives `EmailNotSent` with that same `ValueError` as its cause, carried across the thread boundary by the future. |
-| `test_reconnect_is_reused_amongst_threads_not_replaced_redundantly` | The send thread finds the connection stale in one phase and the keep alive thread finds it stale in the other. Each phase passes only if the connection factory was called exactly twice, once to open and once to reconnect. |
+In `test_bad_request_does_not_effect_preceding`, one send fails with a
+`ValueError`. The caller receives `EmailNotSent` with that same `ValueError`
+as its cause, carried across the thread boundary by the future.
+
+In `test_reconnect_is_reused_amongst_threads_not_replaced_redundantly`, the
+send thread finds the connection stale in one phase and the keep alive thread
+finds it stale in the other. Each phase passes only if the connection factory
+was called exactly twice, once to open and once to reconnect.
 
 [Testing concurrent code](/docs/smtp/testing.md#tests) lists every test.

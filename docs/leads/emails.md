@@ -118,8 +118,8 @@ headers and implements `Email`, which has two methods, `envelope` and
 | `InvoiceURL` | `string` | Empty when the draft couldn't be created |
 | `Notes` | `string` | Empty when the form had none |
 
-`Fields` returns the rows Name, Email, Phone, Pickup, Drop-off, Vehicle and
-Pickup time, in that order.
+`Fields` returns the rows `Name`, `Email`, `Phone`, `Pickup`, `Drop-off`,
+`Vehicle` and `Pickup time`, in that order.
 
 ## Templates
 

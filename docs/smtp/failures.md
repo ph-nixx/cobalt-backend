@@ -101,13 +101,10 @@ that something went wrong.
 ## Stale connections
 
 `Gmail._with_reconnect` in `src/emails/gmail.py` treats three errors as a
-stale connection. It raises every other error unchanged.
-
-| Error | Counts as stale when |
-|---|---|
-| `SMTPServerDisconnected` | Always |
-| `SMTPResponseException` | Its `smtp_code` is 421 |
-| `SMTPRecipientsRefused` | Any recipient's code is 421 |
+stale connection. They are any `SMTPServerDisconnected`, an
+`SMTPResponseException` whose `smtp_code` is 421, and an
+`SMTPRecipientsRefused` in which any recipient's code is 421. It raises every
+other error unchanged.
 
 When the connection is stale, it closes it, builds a new one with the
 factory, calls `starttls()` and `login()`, and makes the same call once more.
@@ -148,15 +145,22 @@ passed in `extra`, and `exc_info` or `stack_info` when the record has them.
 ## Tests
 
 The tests are in
-[`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/main/src/emails/gmail_test.py).
+[`gmail_test.py`](https://github.com/ph-nixx/cobalt-backend/blob/139463e/src/emails/gmail_test.py).
 They run the real threads against a `FakeSMTP` that can be scripted to raise
 a chosen exception once on a chosen method, so each failure happens exactly
 where the test puts it.
 
-| Test | What it checks |
-|---|---|
-| `test_bad_request_does_not_effect_preceding` | Two emails are queued and the first fails. The first caller gets `EmailNotSent` with the original `ValueError` as its cause, and the second email still goes out. |
-| `test_nonlisted_exception_does_not_panic` | A `RuntimeError` is raised in the middle of a send. The send thread is still alive afterward and sends another email. |
-| `test_reconnect_is_reused_amongst_threads_not_replaced_redundantly` | In the first phase the send fails with `SMTPServerDisconnected`. The send thread reconnects and retries, and the caller's `send()` returns normally. |
+In `test_bad_request_does_not_effect_preceding`, two emails are queued and the
+first fails. The first caller gets `EmailNotSent` with the original
+`ValueError` as its cause, and the second email still goes out.
+
+In `test_nonlisted_exception_does_not_panic`, a `RuntimeError` is raised in
+the middle of a send. The send thread is still alive afterward and sends
+another email.
+
+In the first phase of
+`test_reconnect_is_reused_amongst_threads_not_replaced_redundantly`, the send
+fails with `SMTPServerDisconnected`. The send thread reconnects and retries,
+and the caller's `send()` returns normally.
 
 [Testing concurrent code](/docs/smtp/testing.md#tests) lists every test.
