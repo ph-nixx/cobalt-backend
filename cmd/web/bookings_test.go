@@ -26,7 +26,6 @@ func userSubmission() map[string]any {
 		"pickup":   "100 College Station Rd, Athens, GA",
 		"dropoff":  "Hartsfield-Jackson Atlanta International Airport",
 		"vehicle":  "suv",
-		"service":  "airport",
 	}
 }
 
@@ -262,5 +261,35 @@ func TestDatetimesWithTimezoneAreValid(t *testing.T) {
 				t.Errorf("first_click = %v, want %v", s.FirstClick, want)
 			}
 		})
+	}
+}
+
+// The form's three vehicle choices are accepted as sent; "other" is the "Not sure, recommend one" option.
+func TestFormVehiclesAreValid(t *testing.T) {
+	for _, v := range []string{"suv", "sprinter", "other"} {
+		t.Run(v, func(t *testing.T) {
+			payload := userSubmission()
+			payload["vehicle"] = v
+			if s := mustDecodeSubmission(t, payload); s.Vehicle != v {
+				t.Errorf("vehicle = %q, want %q", s.Vehicle, v)
+			}
+		})
+	}
+}
+
+// A vehicle outside the form's choices is reported as an invalid field.
+func TestUnknownVehicleIsInvalid(t *testing.T) {
+	payload := userSubmission()
+	payload["vehicle"] = "limo"
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, invalid, err := decodeSubmission(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(invalid, "vehicle") {
+		t.Errorf("invalid = %v, want it to contain %q", invalid, "vehicle")
 	}
 }

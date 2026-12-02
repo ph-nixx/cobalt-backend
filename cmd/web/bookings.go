@@ -31,18 +31,7 @@ const (
 )
 
 // validVehicles is the set of vehicle values the backend accepts.
-var validVehicles = map[string]bool{"suv": true, "sprinter": true}
-
-// validServices is the set of service values the backend accepts.
-var validServices = map[string]bool{
-	"athens-football": true,
-	"airport":         true,
-	"corporate":       true,
-	"day-trip":        true,
-	"masters":         true,
-	"wedding":         true,
-	"other":           true,
-}
+var validVehicles = map[string]bool{"suv": true, "sprinter": true, "other": true} // "other": customer asked us to recommend one
 
 // Submission is the booking form body. ID is assigned by the server and never read from the client.
 type Submission struct {
@@ -54,7 +43,6 @@ type Submission struct {
 	Pickup     string     `json:"pickup"`  // free-text address, required
 	Dropoff    string     `json:"dropoff"` // free-text address, required
 	Vehicle    string     `json:"vehicle"`
-	Service    string     `json:"service"`
 	Notes      *string    `json:"notes"`
 	FirstClick *time.Time `json:"first_click"` // stored as UTC
 	GCLID      *string    `json:"gclid"`
@@ -159,7 +147,6 @@ func (a *App) handleBooking(w http.ResponseWriter, r *http.Request) {
 		Phone:      s.Phone,
 		Pickup:     s.Pickup,
 		Dropoff:    s.Dropoff,
-		Service:    s.Service,
 		Vehicle:    s.Vehicle,
 		InvoiceURL: a.createInvoiceDraft(r.Context(), s),
 		Notes:      deref(s.Notes),
@@ -225,13 +212,6 @@ func decodeSubmission(body []byte) (Submission, []string, error) {
 			d.invalid("vehicle")
 		} else {
 			s.Vehicle = v
-		}
-	}
-	if v, ok := d.text("service", true); ok {
-		if !validServices[v] {
-			d.invalid("service")
-		} else {
-			s.Service = v
 		}
 	}
 	s.Notes = d.optional("notes")

@@ -43,7 +43,6 @@ type BookingLead struct {
 	Phone      string // E.164
 	Pickup     string
 	Dropoff    string
-	Service    string
 	Vehicle    string
 	InvoiceURL string // empty when the PayPal draft could not be created
 	Notes      string
@@ -69,7 +68,6 @@ func (b BookingLead) Fields() []field {
 		{"Phone", b.Phone},
 		{"Pickup", b.Pickup},
 		{"Drop-off", b.Dropoff},
-		{"Service", b.Service},
 		{"Vehicle", b.Vehicle},
 		{"Pickup time", englishDate(b.Datetime)},
 	}

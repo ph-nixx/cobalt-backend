@@ -39,7 +39,7 @@ type SubmissionRow struct {
 	Pickup       string                 `bigquery:"pickup"`
 	Dropoff      string                 `bigquery:"dropoff"`
 	PickupAt     time.Time              `bigquery:"pickup_at"` // requested pickup time from the form, UTC
-	Vehicle      string                 `bigquery:"vehicle"`   // "suv" or "sprinter"
+	Vehicle      string                 `bigquery:"vehicle"`   // "suv", "sprinter", or "other" (customer asked us to recommend)
 	GCLID        bigquery.NullString    `bigquery:"gclid"`
 	GBRAID       bigquery.NullString    `bigquery:"gbraid"`
 	WBRAID       bigquery.NullString    `bigquery:"wbraid"`
