@@ -88,11 +88,12 @@ func paidEventFor(submissionID string) PaypalEvent {
 	return PaypalEvent{
 		ID:         "WH-TEST",
 		CreateTime: time.Now(),
-		Resource: Resource{
+		Resource: EventResource{Invoice: Invoice{
 			ID:     "INV2-TEST",
+			Status: "PAID",
 			Detail: Detail{InvoiceNumber: "1", Reference: submissionID},
 			Amount: Amount{CurrencyCode: "USD", Value: "100.00"},
-		},
+		}},
 	}
 }
 
@@ -150,7 +151,7 @@ func TestConversionWithoutPlaceIDsDoesNotRetry(t *testing.T) {
 func TestConversionHasBillingContact(t *testing.T) {
 	app := webhookAppWithRoute(t, Route{Pickup: "ATL", Dropoff: "Reynolds"}, &fakeRoutesAPI{})
 	e := paidEventFor("6f1c5a52-6f4c-4f2e-9a43-2b1f3d1c1a10")
-	e.Resource.PrimaryRecipients = []PrimaryRecipient{
+	e.Resource.Invoice.PrimaryRecipients = []PrimaryRecipient{
 		{BillingInfo: BillingInfo{EmailAddress: "  "}},
 		{BillingInfo: BillingInfo{
 			EmailAddress: " ap@acme-corp.example ",

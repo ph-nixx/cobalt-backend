@@ -51,6 +51,7 @@ type fakeWarehouse struct {
 	mu          sync.Mutex
 	submissions []SubmissionRow
 	route       *Route // returned by RouteFor for any submission; nil means not found
+	conversions []ConversionRow
 }
 
 func (w *fakeWarehouse) InsertSubmission(_ context.Context, row SubmissionRow) error {
@@ -67,7 +68,10 @@ func (w *fakeWarehouse) RouteFor(context.Context, string) (Route, bool, error) {
 	return *w.route, true, nil
 }
 
-func (w *fakeWarehouse) MergeConversion(context.Context, ConversionRow) (bool, error) {
+func (w *fakeWarehouse) MergeConversion(_ context.Context, row ConversionRow) (bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.conversions = append(w.conversions, row)
 	return true, nil
 }
 

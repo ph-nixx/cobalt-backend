@@ -152,6 +152,7 @@ func dropIntegrationDataset() error {
 	if err := integration.bq.Dataset(integrationDataset).DeleteWithContents(ctx); err != nil && !isNotFound(err) {
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "cleanup: deleted BigQuery scratch dataset %s\n", integrationDataset)
 	return nil
 }
 
@@ -378,11 +379,11 @@ func paidInvoiceEvent(eventID, submissionID, value string, createTime time.Time)
 	return fmt.Appendf(nil, `{
   "id": %q,
   "create_time": %q,
-  "resource_type": "invoicing",
+  "resource_type": "invoices",
   "event_type": "INVOICING.INVOICE.PAID",
   "summary": "An invoice was paid",
   "resource_version": "2.0",
-  "resource": {
+  "resource": {"invoice": {
     "id": "INV2-INTEGRATION-TEST",
     "status": "PAID",
     "detail": {"invoice_number": "0042", "invoice_date": "2026-12-01", "reference": %q},
@@ -391,7 +392,7 @@ func paidInvoiceEvent(eventID, submissionID, value string, createTime time.Time)
       {"billing_info": {"email_address": "rider@example.com",
         "phones": [{"country_code": "1", "national_number": "4155552671", "phone_type": "MOBILE"}]}}
     ]
-  }
+  }}
 }`, eventID, createTime.Format(time.RFC3339), submissionID, value)
 }
 

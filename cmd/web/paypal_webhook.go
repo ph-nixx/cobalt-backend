@@ -44,19 +44,28 @@ type paypalCertCache struct {
 	certs map[string]*x509.Certificate
 }
 
-// PaypalEvent is the webhook body; only INVOICING.INVOICE.PAID events for the invoicing resource are accepted.
+// PaypalEvent is the webhook body; only INVOICING.INVOICE.PAID events for invoices are accepted.
+// The shape matches what PayPal actually sends (captured from the sandbox): the invoice is wrapped in resource.invoice.
 type PaypalEvent struct {
-	ID           string    `json:"id"`
-	CreateTime   time.Time `json:"create_time"`
-	ResourceType string    `json:"resource_type"` // must be "invoicing"
-	EventType    string    `json:"event_type"`    // must be "INVOICING.INVOICE.PAID"
-	Resource     Resource  `json:"resource"`
+	ID           string        `json:"id"`
+	CreateTime   time.Time     `json:"create_time"`
+	ResourceType string        `json:"resource_type"` // must be "invoices"
+	EventType    string        `json:"event_type"`    // must be "INVOICING.INVOICE.PAID"
+	Resource     EventResource `json:"resource"`
 }
 
-// Resource is the paid invoice carried by a PaypalEvent.
-type Resource struct {
+// EventResource wraps the invoice in an invoicing webhook.
+type EventResource struct {
+	Invoice Invoice `json:"invoice"`
+}
+
+// paidStatuses are the invoice statuses that count as a conversion: paid through PayPal, or a payment recorded by hand (cash, check, bank transfer).
+var paidStatuses = map[string]bool{"PAID": true, "MARKED_AS_PAID": true}
+
+// Invoice is the invoice carried by a PaypalEvent.
+type Invoice struct {
 	ID                string             `json:"id"`
-	Status            string             `json:"status"` // must be "PAID"
+	Status            string             `json:"status"` // a paidStatuses value is recorded; others (e.g. PARTIALLY_PAID) are acknowledged and ignored
 	Detail            Detail             `json:"detail"`
 	Amount            Amount             `json:"amount"`
 	PrimaryRecipients []PrimaryRecipient `json:"primary_recipients"`
@@ -109,6 +118,13 @@ func (a *App) handlePaypalWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		a.log.Log(r.Context(), level, "rejected paypal webhook", "status", status, "error", err)
 		w.WriteHeader(status)
+		return
+	}
+
+	// The PAID event also fires for partial and pending payments; acknowledge those so PayPal stops retrying, and wait for the event that completes the payment.
+	if !paidStatuses[event.Resource.Invoice.Status] {
+		a.log.Info("ignored paypal webhook for an invoice that is not fully paid", "event_id", event.ID, "invoice_id", event.Resource.Invoice.ID, "status", event.Resource.Invoice.Status)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 
@@ -252,18 +268,18 @@ func (e PaypalEvent) validate() error {
 		return errors.New("missing id")
 	case e.CreateTime.IsZero():
 		return errors.New("missing create_time")
-	case e.ResourceType != "invoicing":
+	case e.ResourceType != "invoices":
 		return fmt.Errorf("unexpected resource_type %q", e.ResourceType)
 	case e.EventType != "INVOICING.INVOICE.PAID":
 		return fmt.Errorf("unexpected event_type %q", e.EventType)
-	case e.Resource.ID == "":
-		return errors.New("missing resource.id")
-	case e.Resource.Status != "PAID":
-		return fmt.Errorf("unexpected resource.status %q", e.Resource.Status)
-	case e.Resource.Detail.InvoiceNumber == "":
-		return errors.New("missing resource.detail.invoice_number")
-	case e.Resource.Amount.CurrencyCode == "":
-		return errors.New("missing resource.amount.currency_code")
+	case e.Resource.Invoice.ID == "":
+		return errors.New("missing resource.invoice.id")
+	case e.Resource.Invoice.Status == "":
+		return errors.New("missing resource.invoice.status")
+	case e.Resource.Invoice.Detail.InvoiceNumber == "":
+		return errors.New("missing resource.invoice.detail.invoice_number")
+	case e.Resource.Invoice.Amount.CurrencyCode == "":
+		return errors.New("missing resource.invoice.amount.currency_code")
 	}
 	if _, err := e.price(); err != nil {
 		return err
@@ -273,20 +289,20 @@ func (e PaypalEvent) validate() error {
 
 // price parses the invoice amount as an exact decimal.
 func (e PaypalEvent) price() (*big.Rat, error) {
-	v := e.Resource.Amount.Value
+	v := e.Resource.Invoice.Amount.Value
 	if strings.ContainsAny(v, "/eE") {
-		return nil, fmt.Errorf("invalid resource.amount.value %q", v)
+		return nil, fmt.Errorf("invalid resource.invoice.amount.value %q", v)
 	}
 	r, ok := new(big.Rat).SetString(v)
 	if !ok {
-		return nil, fmt.Errorf("invalid resource.amount.value %q", v)
+		return nil, fmt.Errorf("invalid resource.invoice.amount.value %q", v)
 	}
 	return r, nil
 }
 
 // submissionID returns the invoice reference if it is a UUID, i.e. the invoice came from a form submission.
 func (e PaypalEvent) submissionID() (string, bool) {
-	id, err := uuid.Parse(e.Resource.Detail.Reference)
+	id, err := uuid.Parse(e.Resource.Invoice.Detail.Reference)
 	if err != nil {
 		return "", false
 	}
@@ -299,19 +315,19 @@ func (a *App) buildConversion(ctx context.Context, e PaypalEvent) ConversionRow 
 	row := ConversionRow{
 		EventID:     e.ID,
 		Price:       price,
-		Currency:    e.Resource.Amount.CurrencyCode,
+		Currency:    e.Resource.Invoice.Amount.CurrencyCode,
 		ConvertedAt: e.CreateTime.UTC(),
 	}
-	if phone, ok := billingPhone(e.Resource.PrimaryRecipients); ok {
+	if phone, ok := billingPhone(e.Resource.Invoice.PrimaryRecipients); ok {
 		row.Phone = bigquery.NullString{StringVal: phone, Valid: true}
 	}
-	if email, ok := billingEmail(e.Resource.PrimaryRecipients); ok {
+	if email, ok := billingEmail(e.Resource.Invoice.PrimaryRecipients); ok {
 		row.Email = bigquery.NullString{StringVal: email, Valid: true}
 	}
 
 	id, ok := e.submissionID()
 	if !ok {
-		a.log.Info("paid invoice has no submission reference", "event_id", e.ID, "invoice_id", e.Resource.ID)
+		a.log.Info("paid invoice has no submission reference", "event_id", e.ID, "invoice_id", e.Resource.Invoice.ID)
 		return row
 	}
 	row.SubmissionID = bigquery.NullString{StringVal: id, Valid: true}

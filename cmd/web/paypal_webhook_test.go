@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"hash/crc32"
@@ -32,13 +33,13 @@ const (
 const validEventPayload = `{
   "id": "WH-2WR32451HC0233532-1TR54305UM875670F",
   "create_time": "2026-08-24T22:12:06Z",
-  "resource_type": "invoicing",
+  "resource_type": "invoices",
   "event_type": "INVOICING.INVOICE.PAID",
   "summary": "An invoice was paid",
   "resource_version": "2.0",
-  "resource": {
+  "resource": {"invoice": {
     "id": "INV2-XXXX-XXXX-XXXX-XXXX",
-    "status": "PAID",
+    "status": "MARKED_AS_PAID",
     "detail": {"invoice_number": "0001", "invoice_date": "2026-08-24"},
     "amount": {"currency_code": "USD", "value": "250.00"},
     "due_amount": {"currency_code": "USD", "value": "0.00"},
@@ -49,7 +50,7 @@ const validEventPayload = `{
          "amount": {"currency_code": "USD", "value": "250.00"}}
       ]
     }
-  },
+  }},
   "links": [
     {"href": "https://api-m.paypal.com/v2/invoicing/invoices/INV2-XXXX-XXXX-XXXX-XXXX", "rel": "self", "method": "GET"}
   ]
@@ -58,11 +59,11 @@ const validEventPayload = `{
 const malformedEventPayload = `{
   "id": "WH-2WR32451HC0233532-1TR54305UM875670F",
   "create_time": "2026-08-24T22:12:06Z",
-  "resource_type": "invoicing",
+  "resource_type": "invoices",
   "event_type": "INVOICING.INVOICE.PAID",
   "summary": "An invoice was paid",
   "resource_version": "2.0",
-  "resource": {
+  "resource": {"invoice": {
     "id": "INV2-XXXX-XXXX-XXXX-XXXX",
     "status": "PAID",
     "detail": {"invoice_number": "0001", "invoice_date": "2026-08-24"},
@@ -75,7 +76,7 @@ const malformedEventPayload = `{
          "amount": {"currency_code": "USD", "value": "250.00"}}
       ]
     }
-  },
+  }},
   "links": [
     {"href": "https://api-m.paypal.com/v2/invoicing/invoices/INV2-XXXX-XXXX-XXXX-XXXX", "rel": "self", "method": "GET"}
   ]
@@ -207,5 +208,64 @@ func TestMalformedJSONSchemaReturns4xx(t *testing.T) {
 	_, status, err := app.authenticateWebhook(buildPaypalRequest(t, body, key, nil), body)
 	if err == nil || status != http.StatusBadRequest {
 		t.Errorf("bad JSON schema: status %d err %v, want 400", status, err)
+	}
+}
+
+// sandboxPaidEventPayload is a real INVOICING.INVOICE.PAID event delivered by the PayPal sandbox on 2026-12-02 after
+// recording a cash payment on a server-created draft (links and metadata trimmed). It pins the shape PayPal really sends:
+// resource_type "invoices", the invoice wrapped in resource.invoice, and status MARKED_AS_PAID for a recorded payment.
+const sandboxPaidEventPayload = `{"id":"WH-7UL87773BE0820438-87559992UA7332912","event_version":"1.0","create_time":"2026-12-02T22:25:56.375Z","resource_type":"invoices","event_type":"INVOICING.INVOICE.PAID","summary":"An invoice is paid, partially paid, or payment is made and is pending.","resource":{"invoice":{"id":"INV2-JM6J-EDH8-3MDM-2P4J","status":"MARKED_AS_PAID","detail":{"reference":"9c796326-4831-4074-add1-aee6549f1b89","currency_code":"USD","category_code":"SHIPPABLE","invoice_number":"0007","invoice_date":"2026-12-02","payment_term":{"term_type":"NO_DUE_DATE"},"viewed_by_recipient":false,"group_draft":false,"archived":false},"invoicer":{},"primary_recipients":[{"billing_info":{"email_address":"sandbox-booker@example.com","phones":[{"country_code":"1","national_number":"7065550142","phone_type":"MOBILE"}]}}],"items":[{"id":"ITEM-2TR34797TG943663X","name":"BOOKING DRAFT","quantity":"1","unit_amount":{"currency_code":"USD","value":"125.00"}}],"amount":{"breakdown":{"item_total":{"currency_code":"USD","value":"125.00"},"tax_total":{"currency_code":"USD","value":"0.00"}},"currency_code":"USD","value":"125.00"},"due_amount":{"currency_code":"USD","value":"0.00"},"payments":{"paid_amount":{"currency_code":"USD","value":"125.00"},"transactions":[{"type":"EXTERNAL","payment_id":"EXTR-7DG68587661310431","payment_date":"2026-12-02","method":"CASH","amount":{"currency_code":"USD","value":"125.00"}}]}}}}`
+
+// The event PayPal really sends must validate and map to the right conversion values.
+func TestRealSandboxEventBuildsConversion(t *testing.T) {
+	var e PaypalEvent
+	if err := json.Unmarshal([]byte(sandboxPaidEventPayload), &e); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if !paidStatuses[e.Resource.Invoice.Status] {
+		t.Fatalf("status %q is not treated as paid", e.Resource.Invoice.Status)
+	}
+
+	app := newTestApp(testConfig(), nil)
+	app.store = &fakeWarehouse{} // no route: miles and minutes stay null
+	row := app.buildConversion(t.Context(), e)
+
+	if row.EventID != "WH-7UL87773BE0820438-87559992UA7332912" {
+		t.Errorf("event_id = %q", row.EventID)
+	}
+	if row.SubmissionID.StringVal != "9c796326-4831-4074-add1-aee6549f1b89" {
+		t.Errorf("submission_id = %v", row.SubmissionID)
+	}
+	if row.Price.Cmp(big.NewRat(125, 1)) != 0 || row.Currency != "USD" {
+		t.Errorf("price = %v %s, want 125 USD", row.Price, row.Currency)
+	}
+	if row.Email.StringVal != "sandbox-booker@example.com" || row.Phone.StringVal != "+17065550142" {
+		t.Errorf("billing contact = %v / %v", row.Email, row.Phone)
+	}
+	if want := time.Date(2026, 12, 2, 22, 25, 56, 375_000_000, time.UTC); !row.ConvertedAt.Equal(want) {
+		t.Errorf("converted_at = %v, want %v", row.ConvertedAt, want)
+	}
+}
+
+// PAID also fires for partial and pending payments: those are acknowledged with 200 so PayPal stops retrying, and nothing is recorded.
+func TestPartiallyPaidInvoiceIsAcknowledgedNotRecorded(t *testing.T) {
+	key, certPEM := testSigningCert(t)
+	var certFetches atomic.Int32
+	app := newTestApp(testConfig(), certClient(certPEM, &certFetches))
+	store := &fakeWarehouse{}
+	app.store = store
+
+	body := bytes.Replace([]byte(sandboxPaidEventPayload), []byte(`"status":"MARKED_AS_PAID"`), []byte(`"status":"PARTIALLY_PAID"`), 1)
+	rec := httptest.NewRecorder()
+	app.routes().ServeHTTP(rec, buildPaypalRequest(t, body, key, nil))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", rec.Code)
+	}
+	if len(store.conversions) != 0 {
+		t.Errorf("conversions recorded = %d, want 0", len(store.conversions))
 	}
 }
