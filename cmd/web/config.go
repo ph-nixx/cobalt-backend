@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/bigquery"
+	"google.golang.org/api/option"
 )
 
 // Config holds every setting the server reads from environment variables of the same name.
@@ -20,6 +21,7 @@ type Config struct {
 	PaypalInvoiceDraftURL string // PAYPAL_INVOICE_DRAFT_URL, default "https://api-m.paypal.com/v2/invoicing/invoices"
 	BQProject             string // BQ_PROJECT, required
 	BQDataset             string // BQ_DATASET, required
+	GCPCredentialsJSON    string // GCP_SERVICE_ACCOUNT_JSON, optional; falls back to Application Default Credentials
 	GoogleMapsAPIKey      string // GOOGLE_MAPS_API_KEY, required (Routes API)
 	SMTPUser              string // SMTP_USER, required
 	SMTPPassword          string // SMTP_PASSWORD, required
@@ -82,6 +84,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		PaypalInvoiceDraftURL: optional("PAYPAL_INVOICE_DRAFT_URL", defaultPaypalInvoiceDraftURL),
 		BQProject:             required("BQ_PROJECT"),
 		BQDataset:             required("BQ_DATASET"),
+		GCPCredentialsJSON:    getenv("GCP_SERVICE_ACCOUNT_JSON"),
 		GoogleMapsAPIKey:      required("GOOGLE_MAPS_API_KEY"),
 		SMTPUser:              required("SMTP_USER"),
 		SMTPPassword:          required("SMTP_PASSWORD"),
@@ -101,7 +104,7 @@ func newApp(ctx context.Context, cfg Config, log *slog.Logger) (*App, func(), er
 		return nil, nil, err
 	}
 
-	bq, err := newBigQueryClient(ctx, cfg.BQProject)
+	bq, err := newBigQueryClient(ctx, cfg.BQProject, cfg.GCPCredentialsJSON)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -125,9 +128,13 @@ func newApp(ctx context.Context, cfg Config, log *slog.Logger) (*App, func(), er
 	return app, cleanup, nil
 }
 
-// newBigQueryClient opens a BigQuery client for project using Application Default Credentials.
-func newBigQueryClient(ctx context.Context, project string) (*bigquery.Client, error) {
-	bq, err := bigquery.NewClient(ctx, project)
+// newBigQueryClient opens a BigQuery client for project with the given service-account JSON, or Application Default Credentials if it is empty.
+func newBigQueryClient(ctx context.Context, project, credsJSON string) (*bigquery.Client, error) {
+	var opts []option.ClientOption
+	if credsJSON != "" {
+		opts = append(opts, option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(credsJSON)))
+	}
+	bq, err := bigquery.NewClient(ctx, project, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("bigquery client: %w", err)
 	}

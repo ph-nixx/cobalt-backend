@@ -44,13 +44,6 @@ var validServices = map[string]bool{
 	"other":           true,
 }
 
-// clientTimeLayouts are the datetime formats the form may send: with an offset, or naive.
-var clientTimeLayouts = []string{
-	time.RFC3339Nano,
-	"2006-01-02T15:04:05.999999999",
-	"2006-01-02T15:04",
-}
-
 // Submission is the booking form body. ID is assigned by the server and never read from the client.
 type Submission struct {
 	ID         uuid.UUID  `json:"-"`
@@ -246,7 +239,7 @@ func decodeSubmission(body []byte) (Submission, []string, error) {
 		if t, err := parseClientTime(*v); err != nil {
 			d.invalid("first_click")
 		} else {
-			t = toNaiveUTC(t)
+			t = t.UTC()
 			s.FirstClick = &t
 		}
 	}
@@ -292,14 +285,9 @@ func (d *fieldDecoder) optional(key string) *string {
 	return &v
 }
 
-// parseClientTime parses an ISO-8601 datetime with or without a UTC offset; naive values are read as UTC.
+// parseClientTime parses an RFC 3339 datetime, which must include a UTC offset or Z; the server never guesses a timezone.
 func parseClientTime(v string) (time.Time, error) {
-	for _, layout := range clientTimeLayouts {
-		if t, err := time.Parse(layout, v); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("unrecognized datetime %q", v)
+	return time.Parse(time.RFC3339, v)
 }
 
 // normalizePhone parses raw with default region US and returns it in E.164 format.
@@ -312,11 +300,6 @@ func normalizePhone(raw string) (string, error) {
 		return "", errors.New("invalid phone number")
 	}
 	return phonenumbers.Format(num, phonenumbers.E164), nil
-}
-
-// toNaiveUTC converts t to UTC, matching how first_click is stored.
-func toNaiveUTC(t time.Time) time.Time {
-	return t.UTC()
 }
 
 // persistSubmission writes s to the BigQuery submissions table and logs any failure at ERROR instead of returning it.
@@ -333,6 +316,8 @@ func (s Submission) submissionRow(submittedAt time.Time) SubmissionRow {
 		SubmittedAt:  submittedAt,
 		Pickup:       s.Pickup,
 		Dropoff:      s.Dropoff,
+		PickupAt:     s.Datetime.UTC(),
+		Vehicle:      s.Vehicle,
 		GCLID:        nullString(s.GCLID),
 		GBRAID:       nullString(s.GBRAID),
 		WBRAID:       nullString(s.WBRAID),

@@ -27,18 +27,19 @@ WHEN NOT MATCHED THEN
 // routeForSQL reads one submission's pickup and drop-off; %s is the fully qualified table.
 const routeForSQL = `SELECT pickup, dropoff FROM %s WHERE submission_id = @submission_id LIMIT 1`
 
-// Store writes raw facts to BigQuery. It has no foreign keys: conversions join to submissions on submission_id at read time.
 type Store struct {
 	bq      *bigquery.Client
 	dataset string
 }
 
-// SubmissionRow is one row in the submissions table: the click IDs and route captured when the form is submitted.
+// SubmissionRow is one row in the submissions table: the click IDs, route, pickup time and vehicle captured when the form is submitted.
 type SubmissionRow struct {
 	SubmissionID string                 `bigquery:"submission_id"`
 	SubmittedAt  time.Time              `bigquery:"submitted_at"`
 	Pickup       string                 `bigquery:"pickup"`
 	Dropoff      string                 `bigquery:"dropoff"`
+	PickupAt     time.Time              `bigquery:"pickup_at"` // requested pickup time from the form, UTC
+	Vehicle      string                 `bigquery:"vehicle"`   // "suv" or "sprinter"
 	GCLID        bigquery.NullString    `bigquery:"gclid"`
 	GBRAID       bigquery.NullString    `bigquery:"gbraid"`
 	WBRAID       bigquery.NullString    `bigquery:"wbraid"`

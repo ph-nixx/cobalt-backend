@@ -10,14 +10,6 @@ primary_region = 'iad'
 kill_signal = 'SIGTERM'
 kill_timeout = '20s'
 
-[env]
-  GOOGLE_APPLICATION_CREDENTIALS = '/secrets/gcp-service-account.json'
-
-# Writes the GCP_SERVICE_ACCOUNT_JSON secret (base64-encoded key file) to disk for the BigQuery client.
-[[files]]
-  guest_path = '/secrets/gcp-service-account.json'
-  secret_name = 'GCP_SERVICE_ACCOUNT_JSON'
-
 [http_service]
   internal_port = 8080
   force_https = true

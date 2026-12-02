@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -172,10 +173,10 @@ func TestSubmissionDraftIsCreatedThenEmailIsSent(t *testing.T) {
 }
 
 // Ported from bookings/submission_test.py::test_submission_values_are_valid_pg_types.
-// A submission with a naive first_click must map to a row whose inferred schema matches the submissions table in bigquery/tables.sql.
+// A submission with a first_click must map to a row whose inferred schema matches the submissions table in bigquery/tables.sql.
 func TestSubmissionValuesAreValidBigQueryTypes(t *testing.T) {
 	payload := userSubmission()
-	payload["first_click"] = "2026-09-16T12:00:00"
+	payload["first_click"] = "2026-09-16T12:00:00-04:00"
 	s := mustDecodeSubmission(t, payload)
 	row := s.submissionRow(time.Now().UTC())
 
@@ -192,6 +193,8 @@ func TestSubmissionValuesAreValidBigQueryTypes(t *testing.T) {
 		"submitted_at":  {bigquery.TimestampFieldType, true},
 		"pickup":        {bigquery.StringFieldType, true},
 		"dropoff":       {bigquery.StringFieldType, true},
+		"pickup_at":     {bigquery.TimestampFieldType, true},
+		"vehicle":       {bigquery.StringFieldType, true},
 		"gclid":         {bigquery.StringFieldType, false},
 		"gbraid":        {bigquery.StringFieldType, false},
 		"wbraid":        {bigquery.StringFieldType, false},
@@ -214,8 +217,50 @@ func TestSubmissionValuesAreValidBigQueryTypes(t *testing.T) {
 	if _, _, err := (&bigquery.StructSaver{Struct: row, InsertID: row.SubmissionID}).Save(); err != nil {
 		t.Fatalf("StructSaver.Save: %v", err)
 	}
-	wantClick := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	wantClick := time.Date(2026, 9, 16, 16, 0, 0, 0, time.UTC) // 12:00 at -04:00
 	if !row.FirstClick.Valid || !row.FirstClick.Timestamp.Equal(wantClick) {
 		t.Errorf("first_click = %+v, want %s", row.FirstClick, wantClick)
+	}
+}
+
+// Datetimes that are not RFC 3339 are rejected, including any without a UTC offset; the server never assumes a timezone.
+func TestDatetimesWithoutTimezoneAreInvalid(t *testing.T) {
+	for _, field := range []string{"datetime", "first_click"} {
+		for _, v := range []string{"2026-12-05T14:30", "2026-12-05T14:30:00", "2026-12-05T14:30:00.123", "2026-12-05T14:30-05:00"} {
+			t.Run(field+"="+v, func(t *testing.T) {
+				payload := userSubmission()
+				payload[field] = v
+				body, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, invalid, err := decodeSubmission(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(invalid, field) {
+					t.Errorf("invalid = %v, want it to contain %q", invalid, field)
+				}
+			})
+		}
+	}
+}
+
+// RFC 3339 datetimes with Z or a numeric offset are accepted, with or without fractional seconds, and keep their instant.
+func TestDatetimesWithTimezoneAreValid(t *testing.T) {
+	want := time.Date(2026, 12, 5, 19, 30, 0, 0, time.UTC)
+	for _, v := range []string{"2026-12-05T19:30:00Z", "2026-12-05T14:30:00-05:00", "2026-12-05T19:30:00.000Z"} {
+		t.Run(v, func(t *testing.T) {
+			payload := userSubmission()
+			payload["datetime"] = v
+			payload["first_click"] = v
+			s := mustDecodeSubmission(t, payload)
+			if !s.Datetime.Equal(want) {
+				t.Errorf("datetime = %v, want %v", s.Datetime, want)
+			}
+			if s.FirstClick == nil || !s.FirstClick.Equal(want) {
+				t.Errorf("first_click = %v, want %v", s.FirstClick, want)
+			}
+		})
 	}
 }
