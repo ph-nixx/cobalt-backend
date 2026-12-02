@@ -189,16 +189,20 @@ func TestSubmissionValuesAreValidBigQueryTypes(t *testing.T) {
 		typ      bigquery.FieldType
 		required bool
 	}{
-		"submission_id": {bigquery.StringFieldType, true},
-		"submitted_at":  {bigquery.TimestampFieldType, true},
-		"pickup":        {bigquery.StringFieldType, true},
-		"dropoff":       {bigquery.StringFieldType, true},
-		"pickup_at":     {bigquery.TimestampFieldType, true},
-		"vehicle":       {bigquery.StringFieldType, true},
-		"gclid":         {bigquery.StringFieldType, false},
-		"gbraid":        {bigquery.StringFieldType, false},
-		"wbraid":        {bigquery.StringFieldType, false},
-		"first_click":   {bigquery.TimestampFieldType, false},
+		"submission_id":    {bigquery.StringFieldType, true},
+		"submitted_at":     {bigquery.TimestampFieldType, true},
+		"pickup":           {bigquery.StringFieldType, true},
+		"dropoff":          {bigquery.StringFieldType, true},
+		"pickup_at":        {bigquery.TimestampFieldType, true},
+		"vehicle":          {bigquery.StringFieldType, true},
+		"gclid":            {bigquery.StringFieldType, false},
+		"gbraid":           {bigquery.StringFieldType, false},
+		"wbraid":           {bigquery.StringFieldType, false},
+		"first_click":      {bigquery.TimestampFieldType, false},
+		"pickup_place_id":  {bigquery.StringFieldType, false},
+		"dropoff_place_id": {bigquery.StringFieldType, false},
+		"email":            {bigquery.StringFieldType, true},
+		"phone":            {bigquery.StringFieldType, true},
 	}
 	if len(schema) != len(want) {
 		t.Errorf("schema has %d fields, want %d", len(schema), len(want))
@@ -300,7 +304,7 @@ func TestBlankOptionalFieldsAreNil(t *testing.T) {
 	for _, blank := range []string{"", "   "} {
 		t.Run(fmt.Sprintf("%q", blank), func(t *testing.T) {
 			payload := userSubmission()
-			for _, k := range []string{"notes", "first_click", "gclid", "gbraid", "wbraid"} {
+			for _, k := range []string{"notes", "first_click", "gclid", "gbraid", "wbraid", "pickup_place_id", "dropoff_place_id"} {
 				payload[k] = blank
 			}
 			s := mustDecodeSubmission(t, payload)
@@ -311,6 +315,42 @@ func TestBlankOptionalFieldsAreNil(t *testing.T) {
 			if row.GCLID.Valid || row.GBRAID.Valid || row.WBRAID.Valid || row.FirstClick.Valid {
 				t.Errorf("row click fields = %v %v %v %v, want all null", row.GCLID, row.GBRAID, row.WBRAID, row.FirstClick)
 			}
+			if row.PickupPlaceID.Valid || row.DropoffPlaceID.Valid {
+				t.Errorf("row place IDs = %v %v, want both null", row.PickupPlaceID, row.DropoffPlaceID)
+			}
 		})
+	}
+}
+
+// Place IDs from the form's autocomplete are kept with the address text and written to the row; extra Places fields such as lat/lng are ignored.
+func TestPlaceIDsAreStored(t *testing.T) {
+	payload := userSubmission()
+	payload["pickup_place_id"] = "ChIJAVkD4S_99IgRSLCSGO-jF0E"
+	payload["dropoff_place_id"] = "ChIJX1kd_XDy9ogRNHyJ75mJmBM"
+	payload["pickup_lat"] = 33.6324187
+	payload["pickup_address"] = "6000 N Terminal Pkwy Ste 4000, Atlanta, GA 30320"
+
+	row := mustDecodeSubmission(t, payload).submissionRow(time.Now().UTC())
+	if row.PickupPlaceID != (bigquery.NullString{StringVal: "ChIJAVkD4S_99IgRSLCSGO-jF0E", Valid: true}) {
+		t.Errorf("pickup_place_id = %v", row.PickupPlaceID)
+	}
+	if row.DropoffPlaceID != (bigquery.NullString{StringVal: "ChIJX1kd_XDy9ogRNHyJ75mJmBM", Valid: true}) {
+		t.Errorf("dropoff_place_id = %v", row.DropoffPlaceID)
+	}
+	if row.Pickup != payload["pickup"] || row.Dropoff != payload["dropoff"] {
+		t.Errorf("address text = %q -> %q, want it kept as the fallback", row.Pickup, row.Dropoff)
+	}
+}
+
+// The booker's email and phone from the form are written to the submissions row, the phone normalized to E.164.
+func TestSubmissionRowHasBookerContact(t *testing.T) {
+	payload := userSubmission()
+	payload["phone"] = "(706) 555-0142"
+	row := mustDecodeSubmission(t, payload).submissionRow(time.Now().UTC())
+	if row.Email != payload["email"] {
+		t.Errorf("email = %q, want %q", row.Email, payload["email"])
+	}
+	if row.Phone != "+17065550142" {
+		t.Errorf("phone = %q, want +17065550142", row.Phone)
 	}
 }

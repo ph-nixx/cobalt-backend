@@ -35,19 +35,21 @@ var validVehicles = map[string]bool{"suv": true, "sprinter": true, "other": true
 
 // Submission is the booking form body. ID is assigned by the server and never read from the client.
 type Submission struct {
-	ID         uuid.UUID  `json:"-"`
-	Name       string     `json:"name"`
-	Datetime   time.Time  `json:"datetime"`
-	Email      string     `json:"email"`
-	Phone      string     `json:"phone"`   // normalized to E.164, default region US
-	Pickup     string     `json:"pickup"`  // free-text address, required
-	Dropoff    string     `json:"dropoff"` // free-text address, required
-	Vehicle    string     `json:"vehicle"`
-	Notes      *string    `json:"notes"`
-	FirstClick *time.Time `json:"first_click"` // stored as UTC
-	GCLID      *string    `json:"gclid"`
-	GBRAID     *string    `json:"gbraid"`
-	WBRAID     *string    `json:"wbraid"`
+	ID             uuid.UUID  `json:"-"`
+	Name           string     `json:"name"`
+	Datetime       time.Time  `json:"datetime"`
+	Email          string     `json:"email"`
+	Phone          string     `json:"phone"`            // normalized to E.164, default region US
+	Pickup         string     `json:"pickup"`           // free-text address, required; the routing fallback
+	PickupPlaceID  *string    `json:"pickup_place_id"`  // Google place ID when the customer picked a suggestion
+	Dropoff        string     `json:"dropoff"`          // free-text address, required; the routing fallback
+	DropoffPlaceID *string    `json:"dropoff_place_id"` // same as PickupPlaceID
+	Vehicle        string     `json:"vehicle"`
+	Notes          *string    `json:"notes"`
+	FirstClick     *time.Time `json:"first_click"` // stored as UTC
+	GCLID          *string    `json:"gclid"`
+	GBRAID         *string    `json:"gbraid"`
+	WBRAID         *string    `json:"wbraid"`
 }
 
 // invalidFieldsResponse is the 400 body that lists which fields failed validation.
@@ -206,7 +208,9 @@ func decodeSubmission(body []byte) (Submission, []string, error) {
 		}
 	}
 	s.Pickup, _ = d.text("pickup", true)
+	s.PickupPlaceID = d.optional("pickup_place_id")
 	s.Dropoff, _ = d.text("dropoff", true)
+	s.DropoffPlaceID = d.optional("dropoff_place_id")
 	if v, ok := d.text("vehicle", true); ok {
 		if !validVehicles[v] {
 			d.invalid("vehicle")
@@ -292,15 +296,19 @@ func (a *App) persistSubmission(ctx context.Context, s Submission) {
 // submissionRow maps s to its BigQuery row, stamping submittedAt.
 func (s Submission) submissionRow(submittedAt time.Time) SubmissionRow {
 	row := SubmissionRow{
-		SubmissionID: s.ID.String(),
-		SubmittedAt:  submittedAt,
-		Pickup:       s.Pickup,
-		Dropoff:      s.Dropoff,
-		PickupAt:     s.Datetime.UTC(),
-		Vehicle:      s.Vehicle,
-		GCLID:        nullString(s.GCLID),
-		GBRAID:       nullString(s.GBRAID),
-		WBRAID:       nullString(s.WBRAID),
+		SubmissionID:   s.ID.String(),
+		SubmittedAt:    submittedAt,
+		Pickup:         s.Pickup,
+		Dropoff:        s.Dropoff,
+		PickupAt:       s.Datetime.UTC(),
+		Vehicle:        s.Vehicle,
+		GCLID:          nullString(s.GCLID),
+		GBRAID:         nullString(s.GBRAID),
+		WBRAID:         nullString(s.WBRAID),
+		PickupPlaceID:  nullString(s.PickupPlaceID),
+		DropoffPlaceID: nullString(s.DropoffPlaceID),
+		Email:          s.Email,
+		Phone:          s.Phone,
 	}
 	if s.FirstClick != nil {
 		row.FirstClick = bigquery.NullTimestamp{Timestamp: *s.FirstClick, Valid: true}

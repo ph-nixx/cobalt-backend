@@ -282,6 +282,8 @@ func TestBookingSendsEmailAndWritesSubmission(t *testing.T) {
 	payload["first_click"] = "2026-11-30T09:15:00-05:00"
 	payload["gclid"] = gclid
 	payload["vehicle"] = "sprinter"
+	payload["pickup_place_id"] = "ChIJAVkD4S_99IgRSLCSGO-jF0E" // ATL
+	payload["dropoff_place_id"] = ""                           // typed address: stored as null
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -345,6 +347,15 @@ func TestBookingSendsEmailAndWritesSubmission(t *testing.T) {
 	if !got.PickupAt.Equal(wantPickupAt) {
 		t.Errorf("pickup_at = %v, want %v", got.PickupAt, wantPickupAt)
 	}
+	if got.PickupPlaceID != (bigquery.NullString{StringVal: "ChIJAVkD4S_99IgRSLCSGO-jF0E", Valid: true}) {
+		t.Errorf("pickup_place_id = %v, want the ATL place ID", got.PickupPlaceID)
+	}
+	if got.DropoffPlaceID.Valid {
+		t.Errorf("dropoff_place_id = %v, want null for a blank place ID", got.DropoffPlaceID)
+	}
+	if got.Email != payload["email"] || got.Phone != "+14155552671" {
+		t.Errorf("contact = %q / %q, want %q / +14155552671", got.Email, got.Phone, payload["email"])
+	}
 	if got.Vehicle != "sprinter" {
 		t.Errorf("vehicle = %q, want sprinter", got.Vehicle)
 	}
@@ -393,14 +404,18 @@ func TestPaidInvoiceWebhookWritesConversion(t *testing.T) {
 	}
 
 	// The submission the invoice references; its route gives the conversion's miles and minutes.
+	// The pickup place ID is invalid on purpose: Routes rejects it, so the miles prove the address fallback works.
 	submissionID := uuid.NewString()
 	err := store.InsertSubmission(t.Context(), SubmissionRow{
-		SubmissionID: submissionID,
-		SubmittedAt:  time.Now().UTC(),
-		Pickup:       "100 College Station Rd, Athens, GA 30602",
-		Dropoff:      "6000 N Terminal Pkwy, Atlanta, GA 30320",
-		PickupAt:     time.Now().UTC().Add(72 * time.Hour),
-		Vehicle:      "suv",
+		SubmissionID:  submissionID,
+		SubmittedAt:   time.Now().UTC(),
+		Pickup:        "100 College Station Rd, Athens, GA 30602",
+		PickupPlaceID: bigquery.NullString{StringVal: "ChIJ-not-a-real-place-id", Valid: true},
+		Dropoff:       "6000 N Terminal Pkwy, Atlanta, GA 30320",
+		PickupAt:      time.Now().UTC().Add(72 * time.Hour),
+		Vehicle:       "suv",
+		Email:         "booker@example.com",
+		Phone:         "+17065550142",
 	})
 	if err != nil {
 		t.Fatalf("insert submission: %v", err)
@@ -439,6 +454,9 @@ func TestPaidInvoiceWebhookWritesConversion(t *testing.T) {
 	}
 	if got.Currency != "USD" {
 		t.Errorf("currency = %q, want USD", got.Currency)
+	}
+	if !got.Email.Valid || got.Email.StringVal != "rider@example.com" {
+		t.Errorf("email = %v, want the invoice's billing email rider@example.com", got.Email)
 	}
 	if !got.Phone.Valid || got.Phone.StringVal != "+14155552671" {
 		t.Errorf("phone = %v, want +14155552671", got.Phone)

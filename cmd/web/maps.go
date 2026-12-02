@@ -35,9 +35,24 @@ type routesRequest struct {
 	TravelMode  string         `json:"travelMode"` // "DRIVE"
 }
 
-// routesWaypoint is a free-text address the Routes API geocodes.
+// routesWaypoint is one end of a computeRoutes request: a place ID, or a free-text address the Routes API geocodes. Exactly one is set.
 type routesWaypoint struct {
-	Address string `json:"address"`
+	PlaceID string `json:"placeId,omitempty"`
+	Address string `json:"address,omitempty"`
+}
+
+// Place is one end of a trip: the Google place ID the customer picked, if any, and the address text as typed or shown.
+type Place struct {
+	PlaceID string
+	Address string
+}
+
+// waypoint routes p by place ID when it has one, since that pins Google's own arrival point; otherwise by address.
+func (p Place) waypoint() routesWaypoint {
+	if p.PlaceID != "" {
+		return routesWaypoint{PlaceID: p.PlaceID}
+	}
+	return routesWaypoint{Address: p.Address}
 }
 
 // routesResponse is the part of the computeRoutes response selected by routesFieldMask.
@@ -53,14 +68,14 @@ func NewMapsClient(apiKey string, client *http.Client) *MapsClient {
 	return &MapsClient{apiKey: apiKey, url: routesAPIURL, http: client}
 }
 
-// Drive returns the miles and minutes of the first driving route from origin to destination.
-func (m *MapsClient) Drive(ctx context.Context, origin, destination string) (miles, minutes float64, err error) {
+// Drive returns the miles and minutes of the first driving route from origin to destination, each routed by place ID when it has one.
+func (m *MapsClient) Drive(ctx context.Context, origin, destination Place) (miles, minutes float64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, routesTimeout)
 	defer cancel()
 
 	payload, err := json.Marshal(routesRequest{
-		Origin:      routesWaypoint{Address: origin},
-		Destination: routesWaypoint{Address: destination},
+		Origin:      origin.waypoint(),
+		Destination: destination.waypoint(),
 		TravelMode:  "DRIVE",
 	})
 	if err != nil {

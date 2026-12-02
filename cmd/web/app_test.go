@@ -50,6 +50,7 @@ func (m *fakeMailer) Send(_ context.Context, email Email) error {
 type fakeWarehouse struct {
 	mu          sync.Mutex
 	submissions []SubmissionRow
+	route       *Route // returned by RouteFor for any submission; nil means not found
 }
 
 func (w *fakeWarehouse) InsertSubmission(_ context.Context, row SubmissionRow) error {
@@ -60,7 +61,10 @@ func (w *fakeWarehouse) InsertSubmission(_ context.Context, row SubmissionRow) e
 }
 
 func (w *fakeWarehouse) RouteFor(context.Context, string) (Route, bool, error) {
-	return Route{}, false, nil
+	if w.route == nil {
+		return Route{}, false, nil
+	}
+	return *w.route, true, nil
 }
 
 func (w *fakeWarehouse) MergeConversion(context.Context, ConversionRow) (bool, error) {

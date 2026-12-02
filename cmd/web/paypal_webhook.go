@@ -305,6 +305,9 @@ func (a *App) buildConversion(ctx context.Context, e PaypalEvent) ConversionRow 
 	if phone, ok := billingPhone(e.Resource.PrimaryRecipients); ok {
 		row.Phone = bigquery.NullString{StringVal: phone, Valid: true}
 	}
+	if email, ok := billingEmail(e.Resource.PrimaryRecipients); ok {
+		row.Email = bigquery.NullString{StringVal: email, Valid: true}
+	}
 
 	id, ok := e.submissionID()
 	if !ok {
@@ -323,7 +326,12 @@ func (a *App) buildConversion(ctx context.Context, e PaypalEvent) ConversionRow 
 		return row
 	}
 
-	miles, minutes, err := a.maps.Drive(ctx, route.Pickup, route.Dropoff)
+	miles, minutes, err := a.maps.Drive(ctx, route.origin(), route.destination())
+	if err != nil && route.hasPlaceID() {
+		// A place ID can be retired or unknown to Routes; the address text still routes.
+		a.log.Warn("maps route by place id failed, retrying by address", "event_id", e.ID, "submission_id", id, "error", err)
+		miles, minutes, err = a.maps.Drive(ctx, Place{Address: route.Pickup}, Place{Address: route.Dropoff})
+	}
 	if err != nil {
 		a.log.Error("maps route failed", "event_id", e.ID, "submission_id", id, "error", err)
 		return row
@@ -343,6 +351,16 @@ func billingPhone(recipients []PrimaryRecipient) (e164 string, ok bool) {
 			if n, err := normalizePhone("+" + p.CountryCode + p.NationalNumber); err == nil {
 				return n, true
 			}
+		}
+	}
+	return "", false
+}
+
+// billingEmail returns the first non-blank billing email on the invoice, trimmed but otherwise as PayPal sent it.
+func billingEmail(recipients []PrimaryRecipient) (email string, ok bool) {
+	for _, r := range recipients {
+		if e := strings.TrimSpace(r.BillingInfo.EmailAddress); e != "" {
+			return e, true
 		}
 	}
 	return "", false
