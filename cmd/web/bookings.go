@@ -256,10 +256,10 @@ func (d *fieldDecoder) text(key string, required bool) (string, bool) {
 	return v, true
 }
 
-// optional returns the string at key, or nil if it is missing, null, or not a string (the last also marks it invalid).
+// optional returns the string at key, or nil if it is missing, null, blank (""), or not a string (the last also marks it invalid).
 func (d *fieldDecoder) optional(key string) *string {
 	v, ok := d.text(key, false)
-	if !ok {
+	if !ok || strings.TrimSpace(v) == "" {
 		return nil
 	}
 	return &v

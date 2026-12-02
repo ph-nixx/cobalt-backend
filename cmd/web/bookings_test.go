@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -291,5 +292,25 @@ func TestUnknownVehicleIsInvalid(t *testing.T) {
 	}
 	if !slices.Contains(invalid, "vehicle") {
 		t.Errorf("invalid = %v, want it to contain %q", invalid, "vehicle")
+	}
+}
+
+// Blank optional fields are treated like missing ones: nil in the submission, null in BigQuery, never an invalid field.
+func TestBlankOptionalFieldsAreNil(t *testing.T) {
+	for _, blank := range []string{"", "   "} {
+		t.Run(fmt.Sprintf("%q", blank), func(t *testing.T) {
+			payload := userSubmission()
+			for _, k := range []string{"notes", "first_click", "gclid", "gbraid", "wbraid"} {
+				payload[k] = blank
+			}
+			s := mustDecodeSubmission(t, payload)
+			if s.Notes != nil || s.FirstClick != nil || s.GCLID != nil || s.GBRAID != nil || s.WBRAID != nil {
+				t.Errorf("notes=%v first_click=%v gclid=%v gbraid=%v wbraid=%v, want all nil", s.Notes, s.FirstClick, s.GCLID, s.GBRAID, s.WBRAID)
+			}
+			row := s.submissionRow(time.Now().UTC())
+			if row.GCLID.Valid || row.GBRAID.Valid || row.WBRAID.Valid || row.FirstClick.Valid {
+				t.Errorf("row click fields = %v %v %v %v, want all null", row.GCLID, row.GBRAID, row.WBRAID, row.FirstClick)
+			}
+		})
 	}
 }

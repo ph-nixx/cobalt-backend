@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   pickup        STRING    NOT NULL,
   dropoff       STRING    NOT NULL,
   pickup_at     TIMESTAMP NOT NULL, -- requested pickup time from the form
-  vehicle       STRING    NOT NULL, -- 'suv' or 'sprinter'
+  vehicle       STRING    NOT NULL, -- 'suv', 'sprinter', or 'other' (customer asked us to recommend)
   gclid         STRING,
   gbraid        STRING,
   wbraid        STRING,
