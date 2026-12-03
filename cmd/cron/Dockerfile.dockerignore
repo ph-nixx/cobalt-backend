@@ -1,0 +1,9 @@
+# Allowlist: the build context is only what cmd/cron/Dockerfile copies.
+*
+
+!go.mod
+!go.sum
+!cmd/cron/
+
+# Tests aren't part of the binary.
+**/*_test.go

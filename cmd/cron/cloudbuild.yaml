@@ -1,0 +1,5 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"]   # needed for Dockerfile.dockerignore and cache mounts
+    args: ["build", "-f", "cmd/cron/Dockerfile", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]

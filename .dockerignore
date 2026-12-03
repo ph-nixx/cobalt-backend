@@ -7,5 +7,8 @@
 !cmd/
 !views/
 
+# cmd/cron is a separate Cloud Run job with its own build; keep it out of the web image.
+cmd/cron/
+
 # Tests aren't part of the binary.
 **/*_test.go
