@@ -32,11 +32,16 @@ type Config struct {
 // main sets a JSON slog logger as the default, calls run, and exits 1 if it returns an error.
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		// Cloud Logging reads severity and message, not slog's level and msg.
+		// Only warnings and errors are logged; a successful run is silent.
+		Level: slog.LevelWarn,
+		// Cloud Logging reads severity and message, not slog's level and msg, and expects WARNING, not WARN.
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			switch a.Key {
 			case slog.LevelKey:
 				a.Key = "severity"
+				if a.Value.Any().(slog.Level) == slog.LevelWarn {
+					a.Value = slog.StringValue("WARNING")
+				}
 			case slog.MessageKey:
 				a.Key = "message"
 			}
@@ -75,9 +80,6 @@ func run(ctx context.Context, log *slog.Logger, client *http.Client) error {
 		log.Error("could not parse AAA page", "url", sourceURL, "html_snippet", htmlSnippet(body, snippetBytes))
 		return err
 	}
-	log.Info("parsed gas prices",
-		"price_date", prices.PriceDate.String(), "state", stateCode,
-		"regular", prices.Regular, "midgrade", prices.MidGrade, "premium", prices.Premium, "diesel", prices.Diesel)
 
 	store, err := NewStore(ctx, cfg.ProjectID, cfg.Dataset, cfg.Table)
 	if err != nil {
@@ -98,11 +100,11 @@ func run(ctx context.Context, log *slog.Logger, client *http.Client) error {
 		return err
 	}
 	if !inserted {
-		log.Info("row already exists, nothing inserted", "price_date", prices.PriceDate.String(), "state", stateCode)
-		return nil
+		// Happens on retries and on days AAA hasn't updated its page yet; the run still succeeds.
+		log.Warn("run did not insert because row already existed",
+			"price_date", prices.PriceDate.String(), "state", stateCode,
+			"table", fmt.Sprintf("%s.%s.%s", cfg.ProjectID, cfg.Dataset, cfg.Table))
 	}
-	log.Info("inserted gas prices", "price_date", prices.PriceDate.String(), "state", stateCode,
-		"table", fmt.Sprintf("%s.%s.%s", cfg.ProjectID, cfg.Dataset, cfg.Table))
 	return nil
 }
 
