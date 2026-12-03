@@ -14,6 +14,7 @@ priced AS (
   QUALIFY ROW_NUMBER() OVER (PARTITION BY c.event_id ORDER BY g.price_date DESC) = 1
 )
 SELECT
+  event_id,
   gclid, gbraid, wbraid,
   TO_HEX(SHA256(LOWER(TRIM(s_email)))) AS hashed_email,
   TO_HEX(SHA256(s_phone)) AS hashed_phone,
